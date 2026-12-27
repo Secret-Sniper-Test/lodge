@@ -1,0 +1,31 @@
+name: armory boards
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: armory-boards
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: copy the public board
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: repos/${{ github.repository }}/contents/armory/boards.json
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 30 https://armory.bldg77.workers.dev/boards.json -o new.json
+          test "$(wc -c < new.json)" -lt 200000
+          jq -e '.v == 1 and (.rows | type) == "array"' new.json > /dev/null
+          sha=""
+          if gh api "$TARGET" > old.json 2>/dev/null; then
+            sha=$(jq -r .sha old.json)
+            jq -r .content old.json | base64 -d > current.json
+            if cmp -s new.json current.json; then echo unchanged; exit 0; fi
+          fi
+          jq -n --arg c "$(base64 -w0 new.json)" --arg s "$sha" '{message:"Update armory boards",content:$c,branch:"main",author:{name:"Armory",email:"noreply@example.com"},committer:{name:"Armory",email:"noreply@example.com"}} + (if $s == "" then {} else {sha:$s} end)' > body.json
+          gh api -X PUT "$TARGET" --input body.json > /dev/null
+          echo updated
